@@ -827,7 +827,10 @@ def register_tree_tools(mcp: Server, get_ws: Resolver,
         version, description, requires: [{name, version}], vocabulary, rules,
         solvers: [{name, description, reads, wasm_b64, medium: wasm|web|prose}],
         examples, counter_examples: [{rule, nodes, because}], demonstrations:
-        [{contract, nodes, args, expect (and tolerance) | expect_proposals | expect_error, because}]}. Publishing is proof-gated: every rule must be exercised by the
+        [{contract, nodes, args, expect (and tolerance) | expect_proposals | expect_error, because}],
+        derivations: [{formula, arguments, premises: [{id, from, says}], steps: [{id, claim,
+        using: [{equation, with}]}], domain, tolerance}] (proofs of a calc module's formula, checked
+        with quern's derivation extra)}. Publishing is proof-gated: every rule must be exercised by the
         package's own examples and pass — examples run with the requires closure
         staged beneath, so extending packages prove themselves in the semantics
         they will live in; every wasm solver must meet the ABI (web/prose
@@ -863,7 +866,8 @@ def register_tree_tools(mcp: Server, get_ws: Resolver,
                                       for c in publish.get("counter_examples", [])],
                     demonstrations=[treemod.Demonstration.model_validate(d)
                                     for d in publish["demonstrations"]]
-                    if publish.get("demonstrations") else None)
+                    if publish.get("demonstrations") else None,
+                    derivations=publish.get("derivations") or None)
                 proof = lib.publish(pkg, blobs)
             except Exception as e:
                 return f"not published: {e}"

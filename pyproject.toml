@@ -1,6 +1,6 @@
 [project]
 name = "quern"
-version = "0.1.17"
+version = "0.1.18"
 description = "A tree whose semantics — vocabulary, rules and solvers — are data, authored at runtime and published as digest-pinned packages through a proof gate"
 readme = "README.md"
 license = "Apache-2.0"
@@ -49,6 +49,9 @@ Issues = "https://github.com/xag/quern/issues"
 # old major passes forever while a fresh resolve does not. Lift it by teaching
 # `quern._mcp` the next major and running the suite on it, never by widening the range.
 host = ["mcp[cli]>=1.2,<3"]
+# quern.derivation checks a proof of a formula as algebra, which needs a computer-algebra library
+# (about 50 MB); only an install that checks derivations needs it.
+derivation = ["sympy>=1.13"]
 
 [project.scripts]
 quern = "quern.cli:main"
@@ -79,6 +82,8 @@ dev = [
     # The tests exercise the host (tests/test_app.py and others), so a plain `uv sync` must give them
     # what the host extra gives a server: the daily run syncs without extras.
     "mcp[cli]>=1.2,<3",
+    # and what the derivation extra gives, for tests/test_derivation.py.
+    "sympy>=1.13",
 ]
 
 [tool.pytest.ini_options]

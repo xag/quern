@@ -139,6 +139,10 @@ class Package(BaseModel):
     # consumer pins these bytes, and "the meaning drifted" is the one thing a digest
     # exists to say. Every read is `package.demonstrations or []`.
     demonstrations: list[Demonstration] | None = None
+    # Proofs of formulas (quern.derivation): each derives a module's formula from equations
+    # sources state, checked as algebra, and holds the module to it. Data, checked by the
+    # gate with the `derivation` extra; None like demonstrations, so digests stay as they were.
+    derivations: list[dict[str, Any]] | None = None
 
 
 def package_digest(package: Package) -> str:
@@ -586,7 +590,11 @@ def validate_package(package: Package, blob_dir: Path,
     implementation (`register_native(..., spec=...)`), because a package cannot be
     allowed to state the proof of code it does not ship.
 
-    Raises ValueError with the first failure; returns the proof log when
+    A package may also carry `derivations`, proofs of its modules' formulas
+    (quern.derivation); each is checked here, which needs the `derivation` extra.
+
+    Raises ValueError with the first failure (ImportError naming the extra when a
+    derivation is to be checked without it); returns the proof log when
     everything holds.
     """
     log: list[str] = []
@@ -760,6 +768,19 @@ def validate_package(package: Package, blob_dir: Path,
                 "tree state, the call, and the answer it must give")
         _demonstrate(s.name, cases, stage, runner, log,
                      source=f"{len(cases)} from the package")
+
+    # A derivation proves a module's formula from equations sources state: each step is
+    # checked as algebra and the module is held to what was derived (quern.derivation,
+    # which needs the `derivation` extra and says so when it is missing).
+    if package.derivations:
+        from .derivation import in_package
+
+        calcs = {}
+        for s in package.solvers:
+            if s.medium == "wasm" and not s.native and is_calc(load_blob(blob_dir, s.blob)):
+                calcs[s.name] = lambda *point, name=s.name: runner(None, name, list(point))
+        for d in package.derivations:
+            log.append(in_package(d, calcs))
     return log
 
 
