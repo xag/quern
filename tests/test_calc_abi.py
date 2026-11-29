@@ -70,3 +70,21 @@ def test_a_module_that_does_not_answer_its_demonstration_is_refused(tmp_path):
     wrong = '(module (func (export "calc") (param f64 f64) (result f64) local.get 0 local.get 1 f64.add))'
     with pytest.raises(ValueError, match="fails on the package's own example|not refuted|fails its own"):
         Library(tmp_path).publish(_package(), {"brace/diagonal": wasm_of(wrong)})
+
+
+def test_a_worked_case_printed_to_a_few_digits_is_demonstrated_within_its_tolerance(tmp_path):
+    """A publication prints a diagonal as 5.83; the module answers 5.830951894845301. The demonstration says
+    how close the printed value is, and a value stated bare must be the answer to its last digit: the refusal
+    prints both in full, where it printed them rounded to the same digits."""
+    from quern.tree import check_demonstrations
+    from quern.library import _blob_runner
+    from quern.solver import save_blob
+
+    runner = _blob_runner({"brace/diagonal": SolverDef(name="brace/diagonal", blob=save_blob(tmp_path, wasm_of(HYPOT)))},
+                          tmp_path)
+    printed = Demonstration(contract="brace/diagonal", args=[3, 5], expect=5.83, tolerance=0.005)
+    assert check_demonstrations([printed], None, runner) == []
+    [bare] = check_demonstrations([Demonstration(contract="brace/diagonal", args=[3, 5], expect=5.83095)], None,
+                                  runner)
+    assert "expected 5.83095 to within 1e-09, answered 5.830951894845301" in bare
+    assert "tolerance" not in Demonstration(contract="x", args=[], expect=1).model_dump_json(exclude_none=True)

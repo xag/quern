@@ -228,6 +228,10 @@ class Demonstration(BaseModel):
     nodes: list[Node] = Field(default_factory=list)
     args: list[Any] = Field(default_factory=list)
     expect: float | None = None
+    # How far the answer may be from `expect`: a worked case taken from a publication is
+    # printed to a few digits, and the contract answers with all of them. None (an answer
+    # equal to within 1e-9) keeps the digest of every demonstration written before this.
+    tolerance: float | None = None
     expect_proposals: list[dict[str, Any]] | None = None
     expect_error: str | None = None
     because: str = ""
@@ -1281,8 +1285,13 @@ def run_demonstration(dem: "Demonstration", base: "Quern | None" = None,
             return (f"expected the number {dem.expect:g} but the contract answered "
                     f"in another shape ({type(result).__name__}) — demonstrate a "
                     "proposing contract with `expect_proposals`")
-        if abs(got - dem.expect) > 1e-9:
-            return f"expected {dem.expect:g}, answered {got:g}"
+        within = 1e-9 if dem.tolerance is None else abs(dem.tolerance)
+        if abs(got - dem.expect) > within:
+            if dem.tolerance is None and f"{dem.expect:g}" != f"{got:g}":
+                return f"expected {dem.expect:g}, answered {got:g}"
+            # the two would print alike, or a tolerance was stated: every digit of both
+            return (f"expected {dem.expect!r} to within {within:g}, answered {got!r} — state the "
+                    "answer to its last digit, or the `tolerance` a printed value is given to")
         return None
 
     want = sorted((str(p.get("path", "")), str(p.get("param", "")),

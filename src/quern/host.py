@@ -827,7 +827,7 @@ def register_tree_tools(mcp: Server, get_ws: Resolver,
         version, description, requires: [{name, version}], vocabulary, rules,
         solvers: [{name, description, reads, wasm_b64, medium: wasm|web|prose}],
         examples, counter_examples: [{rule, nodes, because}], demonstrations:
-        [{contract, nodes, args, expect | expect_proposals | expect_error, because}]}. Publishing is proof-gated: every rule must be exercised by the
+        [{contract, nodes, args, expect (and tolerance) | expect_proposals | expect_error, because}]}. Publishing is proof-gated: every rule must be exercised by the
         package's own examples and pass — examples run with the requires closure
         staged beneath, so extending packages prove themselves in the semantics
         they will live in; every wasm solver must meet the ABI (web/prose
