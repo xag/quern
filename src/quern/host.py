@@ -794,6 +794,11 @@ def register_tree_tools(mcp: Server, get_ws: Resolver,
                              f"artifact://{solver.blob} and interpret it host-side."}
         try:
             wasm = librarymod.solver_blob(ws.blob_dir, ws.library, solver.blob)
+            if solvermod.is_calc(wasm):   # the numeric ABI: params {"args": [numbers]}
+                value = solvermod.run_calc(wasm, list((params or {}).get("args") or []),
+                                           fuel=solver.fuel)
+                return {"solver": name, "blob": solver.blob[:12], "value": value,
+                        "diagnostics": [], "proposals": []}
             out = solvermod.run_solver(
                 wasm, {"path": path, "slice": node.model_dump(exclude_none=True),
                        "params": params or {}}, fuel=solver.fuel)
@@ -821,7 +826,8 @@ def register_tree_tools(mcp: Server, get_ws: Resolver,
         keeps meaning these exact semantics even against another library. uninstall removes the pin. publish submits {name,
         version, description, requires: [{name, version}], vocabulary, rules,
         solvers: [{name, description, reads, wasm_b64, medium: wasm|web|prose}],
-        examples}. Publishing is proof-gated: every rule must be exercised by the
+        examples, counter_examples: [{rule, nodes, because}], demonstrations:
+        [{contract, nodes, args, expect | expect_proposals | expect_error, because}]}. Publishing is proof-gated: every rule must be exercised by the
         package's own examples and pass — examples run with the requires closure
         staged beneath, so extending packages prove themselves in the semantics
         they will live in; every wasm solver must meet the ABI (web/prose
@@ -852,7 +858,12 @@ def register_tree_tools(mcp: Server, get_ws: Resolver,
                     vocabulary=[KindDef.model_validate(k) for k in publish.get("vocabulary", [])],
                     rules=[treemod.Rule.model_validate(r) for r in publish.get("rules", [])],
                     solvers=defs,
-                    examples=[treemod.Node.model_validate(n) for n in publish.get("examples", [])])
+                    examples=[treemod.Node.model_validate(n) for n in publish.get("examples", [])],
+                    counter_examples=[librarymod.CounterExample.model_validate(c)
+                                      for c in publish.get("counter_examples", [])],
+                    demonstrations=[treemod.Demonstration.model_validate(d)
+                                    for d in publish["demonstrations"]]
+                    if publish.get("demonstrations") else None)
                 proof = lib.publish(pkg, blobs)
             except Exception as e:
                 return f"not published: {e}"

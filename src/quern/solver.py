@@ -26,6 +26,14 @@ ABI (deliberately tiny, any guest language can meet it):
 The host writes the input JSON at alloc(len); `run` returns (ptr << 32) | len of
 the output JSON in guest memory. Input: {"path", "slice", "params"}. Output:
 {"diagnostics": [str], "proposals": [{"path", "param", "value", "note"?}]}.
+
+A second, smaller ABI, for a contract that is one calculation over numbers:
+    (export "calc")    (func (param f64)* (result f64))
+The caller gives the numbers and gets the number back: a rule reads the tree with the
+structural builtins and passes what it read, `solve('name', param(self, 'a'), 2.5)`,
+so the module needs no memory, no JSON and no view of the tree at all. A module
+exporting `calc` is run this way, whatever else it exports. It can be written by hand
+in the WebAssembly text format (`wasm_of` takes either form).
 """
 
 from __future__ import annotations
@@ -162,6 +170,122 @@ def run_solver(wasm: bytes, payload: dict[str, Any],
     except Exception as e:
         raise SolverError(f"output is not valid JSON: {e}") from e
     return _validate_output(out)
+
+
+CALC = "calc"
+
+
+def wasm_of(source: bytes | str) -> bytes:
+    """A module's bytes from either form it is written in: the binary, or the text
+    format (WAT), which is compiled. Raises SolverError on text that does not compile."""
+    if isinstance(source, bytes) and source[:4] == b"\0asm":
+        return source
+    import wasmtime
+
+    text = source.decode("utf-8") if isinstance(source, bytes) else source
+    try:
+        return bytes(wasmtime.wat2wasm(text))
+    except Exception as e:
+        raise SolverError(f"not WebAssembly text that compiles: {e}") from e
+
+
+def _wasmtime():
+    """The wasmtime runtime, or None inside a browser's Python (Pyodide), which has the
+    browser's own WebAssembly and no wasmtime."""
+    import sys
+
+    if sys.platform == "emscripten":
+        return None
+    import wasmtime
+    return wasmtime
+
+
+def _browser_calc(wasm: bytes, numbers: list[float]) -> float:
+    """`calc` run by the browser's WebAssembly, in a browser's Python: the same module and
+    the same answer. A browser meters nothing, so there is no fuel here: the page that
+    runs a module is the one that waits for it."""
+    import math
+
+    import js
+    from pyodide.ffi import to_js
+
+    try:
+        instance = js.WebAssembly.Instance.new(js.WebAssembly.Module.new(to_js(wasm)))
+        out = float(getattr(instance.exports, CALC)(*numbers))
+    except Exception as e:  # noqa: BLE001 - the browser's reason is the answer
+        raise SolverError(f"calc failed: {e}") from e
+    if not math.isfinite(out):
+        raise SolverError(f"calc answered {out}, which is not a finite number")
+    return out
+
+
+def is_calc(wasm: bytes) -> bool:
+    """Whether a module answers by the numeric ABI: it exports a function `calc`."""
+    wasmtime = _wasmtime()
+    if wasmtime is None:
+        import js
+        from pyodide.ffi import to_js
+
+        try:
+            exports = js.WebAssembly.Module.exports(js.WebAssembly.Module.new(to_js(wasm)))
+        except Exception as e:  # noqa: BLE001
+            raise SolverError(f"not a valid wasm module: {e}") from e
+        return any(e.name == CALC and e.kind == "function" for e in exports)
+
+    try:
+        module = wasmtime.Module(wasmtime.Engine(), wasm)
+    except Exception as e:
+        raise SolverError(f"not a valid wasm module: {e}") from e
+    return any(e.name == CALC and isinstance(e.type, wasmtime.FuncType) for e in module.exports)
+
+
+def run_calc(wasm: bytes, args: list[Any], fuel: int = DEFAULT_FUEL,
+             memory_mb: int = DEFAULT_MEMORY_MB) -> float:
+    """Call a module's `calc` with numbers and return the number it answers, under the
+    same fuel and memory as `run_solver`. Raises SolverError: an argument that is not a
+    number, a count of arguments the function does not take, a trap, or an answer that
+    is not a finite number."""
+    import math
+
+    wasmtime = _wasmtime()
+    numbers = []
+    for a in args:
+        if isinstance(a, bool) or not isinstance(a, (int, float)):
+            raise SolverError(f"calc takes numbers; {a!r} is not one")
+        numbers.append(float(a))
+    if wasmtime is None:
+        return _browser_calc(wasm, numbers)
+    cfg = wasmtime.Config()
+    cfg.consume_fuel = True
+    engine = wasmtime.Engine(cfg)
+    try:
+        module = wasmtime.Module(engine, wasm)
+    except Exception as e:
+        raise SolverError(f"not a valid wasm module: {e}") from e
+    store = wasmtime.Store(engine)
+    store.set_limits(memory_size=memory_mb * 2**20)
+    store.set_fuel(fuel)
+    try:
+        instance = wasmtime.Linker(engine).instantiate(store, module)
+    except Exception as e:
+        raise SolverError(f"instantiation failed (imports are not provided): {e}") from e
+    calc = instance.exports(store).get(CALC)
+    if not isinstance(calc, wasmtime.Func):
+        raise SolverError("module must export a function 'calc'")
+    kind = calc.type(store)
+    if any(str(p) != "f64" for p in kind.params) or [str(r) for r in kind.results] != ["f64"]:
+        raise SolverError("calc takes f64 numbers and answers one f64")
+    if len(kind.params) != len(numbers):
+        raise SolverError(f"calc takes {len(kind.params)} number(s); {len(numbers)} given")
+    try:
+        out = calc(store, *numbers)
+    except wasmtime.Trap as e:
+        raise SolverError(f"solver trapped (out of fuel or faulted): {e}") from e
+    except Exception as e:
+        raise SolverError(f"calc failed: {e}") from e
+    if not math.isfinite(out):
+        raise SolverError(f"calc answered {out}, which is not a finite number")
+    return float(out)
 
 
 def _validate_output(out: Any) -> dict[str, Any]:

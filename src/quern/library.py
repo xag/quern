@@ -58,9 +58,12 @@ from .tree import (
     run_rules,
 )
 from .solver import (
+    CALC,
     SolverDef,
     SolverError,
+    is_calc,
     load_blob,
+    run_calc,
     run_solver,
     save_blob,
 )
@@ -651,7 +654,10 @@ def validate_package(package: Package, blob_dir: Path,
                    + " staged beneath the package's own semantics")
         stage = library.effective(stage)
     stage.root.children = [n.model_copy(deep=True) for n in package.examples]
-    results = run_rules(stage)
+    # a rule that calls a module this package ships is answered by that module, as a
+    # demonstration of it is: a rule proven with no way to run what it calls is unproven
+    runner = _blob_runner({s.name: s for s in package.solvers}, blob_dir)
+    results = run_rules(stage, solver_runner=runner)
     exercised = {r.rule for r in results}
     for rule in package.rules:
         if rule.name not in exercised:
@@ -672,7 +678,7 @@ def validate_package(package: Package, blob_dir: Path,
     refuted: list[str] = []
     for ce in package.counter_examples:
         stage.root.children = [n.model_copy(deep=True) for n in ce.nodes]
-        outcomes = run_rules(stage)
+        outcomes = run_rules(stage, solver_runner=runner)
         # Only a broken verdict refutes: a rule that reads a fact the counter-example
         # lacks, or cannot run, has said nothing about the defect it is meant to reject.
         mine = [r for r in outcomes if r.rule == ce.rule]
@@ -714,7 +720,6 @@ def validate_package(package: Package, blob_dir: Path,
             raise ValueError(f"demonstration names contract '{contract}', which this "
                              "package does not declare")
 
-    runner = _blob_runner({s.name: s for s in package.solvers}, blob_dir)
     for s in package.solvers:
         if s.medium != "wasm":
             # Presentation or instructions: content-addressed, never executed here, and
@@ -862,11 +867,15 @@ def _blob_runner(solvers: dict[str, SolverDef], blob_dir: Path):
     same output validation — so a demonstration proves the module a caller will meet.
 
     A demonstration's `args` reach it as the host's two: the path first, then an
-    optional dict of the named params `params_doc` documents."""
-    def run(tree, name: str, args: list[Any]) -> dict[str, Any]:
+    optional dict of the named params `params_doc` documents. A module of the numeric
+    ABI (it exports `calc`) is given the args as its numbers and answers a number."""
+    def run(tree, name: str, args: list[Any]) -> dict[str, Any] | float:
         s = solvers.get(name)
         if s is None or s.medium != "wasm" or not s.blob:
             raise SolverError(f"no runnable wasm module for contract '{name}'")
+        blob = load_blob(blob_dir, s.blob)
+        if is_calc(blob):
+            return run_calc(blob, args, fuel=s.fuel)
         path = str(args[0]) if args else ""
         params = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
         node = get_node(tree, path)
@@ -887,10 +896,10 @@ def _check_abi(wasm: bytes, name: str) -> None:
     except Exception as e:
         raise ValueError(f"solver '{name}' is not a valid wasm module: {e}") from e
     exports = {e.name: e for e in module.exports}
-    for needed in ("memory", "alloc", "run"):
+    for needed in () if CALC in exports else ("memory", "alloc", "run"):
         if needed not in exports:
             raise ValueError(f"solver '{name}' does not export '{needed}' — "
-                             "the ABI is memory/alloc/run")
+                             "the ABI is memory/alloc/run, or calc alone")
     if module.imports:
         raise ValueError(f"solver '{name}' declares imports — the sandbox "
                          "provides none, it could never instantiate")
