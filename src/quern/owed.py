@@ -67,6 +67,11 @@ KINDDEF_FIELDS_EXEMPT = {
                 "messages and blanks) is gated at publish (library.check_messages)",
     "edge": "how a viewer draws the kind (an arrow between two of its links' targets); "
             "the links it names carry their own floors",
+    "fields": "the names a node's payload is expected to carry; what a field must hold "
+              "is the meaning its hint describes, and a rule that asks whether a node "
+              "carries only these reads them with declared()",
+    "extends": "how the entry is composed with the kind beneath it (Library.effective); "
+               "claims nothing about a node",
 }
 
 # THE SECOND DENOMINATOR: the verb table. The channel walk above proves the
@@ -94,6 +99,13 @@ GRAMMAR_VERBS = {
     "linked": ("query", "returns paths and asserts nothing; assertions over it "
                "encode what the link MEANS, which is the domain's"),
     "linked_current": ("query", "same — currency-filtered traversal"),
+    "listed": ("query", "the same targets in the order the node lists them; asserts "
+               "nothing"),
+    "links": ("query", "the names of the links a node carries; which names it may "
+              "carry is the domain's"),
+    "kinds": ("query", "the kinds the vocabulary defines; asserts nothing"),
+    "declared": ("query", "the names a kind declares; whether a node may carry others "
+                 "is the domain's to say"),
     "reach": ("query", "the same traversal to any depth; asserts nothing"),
     "reach_current": ("query", "same — over living hops only"),
     "backlinked": ("query", "same — the symmetric read"),

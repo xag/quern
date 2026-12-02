@@ -156,6 +156,21 @@ class KindDef(BaseModel):
     two states - and a viewer draws it as an arrow from the first target to the second,
     labelled with the node's name, where it would otherwise draw the node and both its
     links. None for the digest reason above.
+
+    `fields` documents the names a node of this kind is expected to carry in its payload,
+    as `params` and `links` document theirs ("held_by: who holds it"). A rule reads the
+    names with `declared(kind, 'fields')`. None rather than an empty dict for the digest
+    reason above, and so that a kind which says nothing of its payload is told apart from
+    one that says its payload has no field.
+
+    `extends` says this entry adds to the kind of the same name that a package beneath it
+    defines (a package the entry's package requires, or, for a tree's own entry, a package
+    the tree pins): the kind in force is that definition with this entry's params, links,
+    fields, refs and operations added to it, this entry's winning for a name both give, and
+    its description after the other's. Without it an entry replaces the kind beneath it
+    whole, as it always did, so a layer that adds one link to a kind had to state the kind
+    again. An entry that extends a kind nothing beneath it defines is refused where the
+    composition is strict. None for the digest reason above.
     """
 
     kind: str
@@ -168,6 +183,29 @@ class KindDef(BaseModel):
     messages: Messages | None = None
     refs: dict[str, str] | None = None
     edge: tuple[str, str] | None = None
+    fields: dict[str, str] | None = None
+    extends: bool | None = None
+
+
+def extended(base: KindDef, ext: KindDef) -> KindDef:
+    """`base` with what the entry `ext` adds to it (`KindDef.extends`): the params, links,
+    fields, refs and operations of both, `ext`'s for a name both give; `base`'s description
+    then `ext`'s; `ext`'s messages and edge when it gives them. What the kind is stays
+    `base`'s to say (convention, section), and the result extends further only when `base`
+    itself does."""
+    def both(a, b):
+        return None if a is None and b is None else {**(a or {}), **(b or {})}
+
+    return KindDef(
+        kind=base.kind,
+        description="\n\n".join(d for d in (base.description, ext.description) if d),
+        params=both(base.params, ext.params), links=both(base.links, ext.links),
+        operations=both(base.operations, ext.operations),
+        convention=base.convention, section=base.section,
+        messages=ext.messages if ext.messages is not None else base.messages,
+        refs=both(base.refs, ext.refs),
+        edge=ext.edge if ext.edge is not None else base.edge,
+        fields=both(base.fields, ext.fields), extends=base.extends)
 
 
 class Rule(BaseModel):
@@ -677,6 +715,44 @@ def linked(tree: Quern | TreeStore, path: str, rel: str) -> list[str]:
         return []
     return sorted("/".join(_segs(t)) for t in node.links.get(rel, [])
                   if tree.get(t, depth=0) is not None)
+
+
+def listed(tree: Quern | TreeStore, path: str, rel: str) -> list[str]:
+    """`linked`, in the order the node lists its targets: a link whose order is part of
+    what it says (the things a passage tells, first to last) is read in that order, where
+    `linked` returns the same targets sorted. A target listed twice comes twice, and one
+    that resolves to nothing is dropped, both as by `linked`."""
+    node = tree.get(path, depth=0)
+    if node is None:
+        return []
+    return ["/".join(_segs(t)) for t in node.links.get(rel, [])
+            if tree.get(t, depth=0) is not None]
+
+
+def link_names(tree: Quern | TreeStore, path: str) -> list[str]:
+    """The names of the links a node carries, sorted, whatever they point at: a rule
+    ranges over them to ask something of every link the node has (`every(l, links(self),
+    dangling(self, l) == 0)`) rather than of the links a vocabulary names."""
+    node = tree.get(path, depth=0)
+    return sorted(node.links) if node is not None else []
+
+
+def kind_names(tree: Quern | TreeStore) -> list[str]:
+    """The kinds the tree's vocabulary defines, sorted."""
+    return sorted({k.kind for k in tree.vocabulary})
+
+
+def declared(tree: Quern | TreeStore, kind: str, part: str) -> list[str]:
+    """The names the vocabulary declares for `kind` under `part` - 'params', 'links' or
+    'fields' - sorted: what a node of that kind is expected to carry, for a rule that
+    asks whether a node carries anything else. Nothing for a kind the vocabulary does not
+    define, for a part it does not state, and for any other `part`."""
+    if part not in ("params", "links", "fields"):
+        return []
+    for k in tree.vocabulary:
+        if k.kind == kind:
+            return sorted(getattr(k, part) or {})
+    return []
 
 
 def linked_current(tree: Quern | TreeStore, path: str, rel: str) -> list[str]:
@@ -1642,6 +1718,13 @@ def rule_env(tree: Quern | TreeStore, context: dict[str, Any] | None = None,
         # is the symmetric read: who points at me.
         "linked": lambda p, rel: linked(tree, p, rel),
         "linked_current": lambda p, rel: linked_current(tree, p, rel),
+        # ...the same targets in the order the node lists them, and the names of the
+        # links a node carries, for a rule over every link it has
+        "listed": lambda p, rel: listed(tree, p, rel),
+        "links": lambda p: link_names(tree, p),
+        # what the vocabulary defines: its kinds, and the names a kind declares
+        "kinds": lambda: kind_names(tree),
+        "declared": lambda kind, part: declared(tree, kind, part),
         # ...and the same link followed to any depth (#64), for a relation that nests
         "reach": lambda p, rel: reach(tree, p, rel),
         "reach_current": lambda p, rel: reach_current(tree, p, rel),

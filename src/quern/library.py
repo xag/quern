@@ -54,6 +54,7 @@ from .tree import (
     Rule,
     Quern,
     check_demonstrations,
+    extended,
     get_node,
     run_rules,
 )
@@ -309,18 +310,39 @@ class Library:
         over what it requires. Strict, a clash nothing settles is refused (in
         `resolve`); non-strict, for read paths that must keep serving, the package
         met first in the closure wins and the clash is left for a strict path to
-        report."""
+        report.
+
+        A kind entry that `extends` does not win whole: it waits for the next definition
+        of its kind in the closure, which is the one beneath it, and the kind in force
+        is that definition with the entry's additions (`quern.tree.extended`). Strict, an
+        entry left waiting when the closure ends is refused."""
         eff = tree.model_copy(deep=True)
         taken = {"kind": {k.kind for k in eff.vocabulary}, "rule": {r.name for r in eff.rules},
                  "calculation": {s.name for s in eff.solvers}}
         lists = {"kind": eff.vocabulary, "rule": eff.rules, "calculation": eff.solvers}
+        waiting = {k.kind for k in eff.vocabulary if k.extends}
         for pkg in self.resolve(tree, strict=strict):
             for category, name, item in _named(pkg):
                 wanted = tree.prefer.get(name)
-                if name in taken[category] or (wanted and wanted != pkg.name):
+                if wanted and wanted != pkg.name:
+                    continue
+                if category == "kind" and name in waiting:
+                    at = next(i for i, k in enumerate(eff.vocabulary) if k.kind == name)
+                    eff.vocabulary[at] = extended(item, eff.vocabulary[at])
+                    if not item.extends:
+                        waiting.discard(name)
+                    continue
+                if name in taken[category]:
                     continue
                 lists[category].append(item)
                 taken[category].add(name)
+                if category == "kind" and item.extends:
+                    waiting.add(name)
+        if strict and waiting:
+            raise ValueError(
+                f"kind(s) {', '.join(sorted(waiting))} extend a kind that no package "
+                "beneath defines: an entry that `extends` adds to a kind a required "
+                "package defines, so require the package that defines it or drop the flag")
         return eff
 
 
@@ -660,7 +682,14 @@ def validate_package(package: Package, blob_dir: Path,
         closure = library.resolve(stage)  # dangling require / diamond raise here
         log.append("closure: " + ", ".join(f"{p.name}@{p.version}" for p in closure)
                    + " staged beneath the package's own semantics")
-        stage = library.effective(stage)
+        stage = library.effective(stage)  # an entry that extends nothing raises here
+    else:
+        alone = sorted(k.kind for k in package.vocabulary if k.extends)
+        if alone:
+            raise ValueError(
+                f"kind(s) {', '.join(alone)} extend a kind of a required package, and "
+                "this package requires none: require the package that defines the kind "
+                "or drop the flag")
     stage.root.children = [n.model_copy(deep=True) for n in package.examples]
     # a rule that calls a module this package ships is answered by that module, as a
     # demonstration of it is: a rule proven with no way to run what it calls is unproven
