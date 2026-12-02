@@ -29,7 +29,7 @@ from typing import Any, Callable, Protocol
 
 from ._mcp import Context, Server, ToolError
 
-from . import (brief as briefmod, library as librarymod, roll as rollmod,
+from . import (brief as briefmod, layout as layoutmod, library as librarymod, roll as rollmod,
                solver as solvermod, tree as treemod)
 from .library import Library
 from .tree import Quern, KindDef
@@ -379,6 +379,24 @@ def register_tree_tools(mcp: Server, get_ws: Resolver,
         if isinstance(ws, str):
             return ws
         return briefmod.brief(ws.effective(), all=all, fat=fat, under=under)
+
+    @mcp.tool()
+    def tree_layout(under: str, by: str, entry: int | None = None,
+            ctx: Context | None = None) -> str:
+        """A branch laid out as a linear sheet to work through in order. The leaves
+        beneath `under` become numbered entries in the branch's order; each entry
+        shows in full the nodes it places - the targets of its `by` link, in the order
+        it lists them - with what each links to and what links to each; every other
+        node referred to is printed where it is referred to, with what it says, the
+        entry that places it, and whether that entry comes earlier or later. Nothing
+        is left to look up: an entry can be worked on alone. `entry=N` gives entry N
+        alone; without it the whole sheet, headed by what each field and link used
+        means in the vocabulary's words. Reads only; vocabulary-blind - which branch
+        and which link are for the tree's vocabulary to say."""
+        ws, caller = at(ctx)
+        if isinstance(ws, str):
+            return ws
+        return layoutmod.layout(ws.effective(), under, by, entry)
 
     @mcp.tool()
     def tree_delete(path: str,

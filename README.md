@@ -97,6 +97,8 @@ Two ways into one chapter, neither running a rule: `quern get <path-or-id>` prin
 
 A model reads it the same way: `tree_brief` serves exactly this over MCP, with the same flags. It is the table of contents and `tree_get` is the chapter — reading a tree by `tree_get('')` spends its whole history to find the dozen claims that still bind, which is the cost the brief exists to refuse.
 
+A branch whose order is the order of a text is laid out for writing with `tree_layout(under, by)` (`quern.layout.layout`): the leaves beneath `under` become numbered entries in the branch's order, each showing in full the nodes it places (the targets of its `by` link, in the order it lists them), what each links to and what links to each. Every other node referred to is printed where it is referred to, with what it says, the entry that places it and whether that entry comes earlier or later, so an entry is worked on alone and in order with nothing to look up; `entry=N` gives one entry. The sheet is headed by what each field and link it uses means, in the vocabulary's words. Which branch and which link is the vocabulary's to say: the tool reads none of it.
+
 **`quern navigate`** — the same tree in a browser, read-only:
 
 ```bash
