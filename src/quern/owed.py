@@ -97,6 +97,9 @@ GRAMMAR_VERBS = {
     "reach": ("query", "the same traversal to any depth; asserts nothing"),
     "reach_current": ("query", "same — over living hops only"),
     "backlinked": ("query", "same — the symmetric read"),
+    "reach_by": ("query", "the same traversal over several links, either way; "
+                 "asserts nothing"),
+    "reach_by_current": ("query", "same — over living hops only"),
     "unsupported": ("domain-meaning", "whether a superseded target is a defect "
                     "depends on the link: rests_on legitimately convicts, "
                     "contradicts legitimately points at worked revisions — no "
@@ -135,6 +138,8 @@ GRAMMAR_VERBS = {
     "contains": ("combinator", "text containment; no subject of its own"),
     "field": ("combinator", "reads inside a value the rule already holds; no subject "
               "of its own"),
+    "keys": ("combinator", "the keys of a value the rule already holds; no subject "
+             "of its own"),
 }
 
 
@@ -154,7 +159,7 @@ class Cell:
 def _mentions(rule: Rule, name: str) -> bool:
     # the quoted name is how the grammar reaches both params and links:
     # param(self, 'p'), params_of(..., 'p'), unsupported/linked/linked_current/
-    # reach/reach_current/backlinked(self, 'l')
+    # reach/reach_current/backlinked(self, 'l'), reach_by(self, 'l', ...)
     return f"'{name}'" in rule.expr or f'"{name}"' in rule.expr
 
 

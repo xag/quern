@@ -517,6 +517,14 @@ def field_at(value: Any, field: str, default: Any = None) -> Any:
     return _walk_payload(value, [s for s in str(field).split(".") if s], default)
 
 
+def keys_of(value: Any) -> list[str]:
+    """The keys of a mapping, sorted - the links a record holds, the fields of a payload -
+    so a rule ranges over what a value carries: `every(l, keys(payload(self, 'links')),
+    ...)`. Anything that is not a mapping has none, so a field read with a default
+    (`payload(self, 'links', '')`) on a node that states nothing ranges over nothing."""
+    return sorted(value) if isinstance(value, dict) else []
+
+
 def _walk_payload(value: Any, segs: list[str], default: Any) -> Any:
     if not segs:
         return value
@@ -692,6 +700,40 @@ def reach_current(tree: Quern | TreeStore, path: str, rel: str) -> list[str]:
     """`reach` over living hops only: each hop is a `linked_current` hop, so past a
     superseded node the relation no longer holds and nothing beyond it is reached."""
     return _reach(path, lambda p: linked_current(tree, p, rel))
+
+
+def backlinked(tree: Quern | TreeStore, path: str, rel: str) -> list[str]:
+    """Paths of the nodes whose `rel` link names `path`: the symmetric read of `linked`,
+    who points at me."""
+    return sorted(tree.backlinks(rel, "/".join(_segs(path))))
+
+
+def reach_by(tree: Quern | TreeStore, path: str, *rels: str) -> list[str]:
+    """Every node reachable from `path` by any number of steps, each step following one of
+    the links named: `reach` over several links, where a chain mixes them. A name written
+    `^rel` is followed backwards, from the target of a `rel` link to the node that holds it
+    (a `backlinked` hop), so a premise reaches the conclusion of the argument that lists it
+    by `'^premise', 'conclusion'`. Variadic, since the grammar has no list literal.
+
+    The order, the cuts and the start are `reach`'s: a node's own hops first, in the order
+    the links are named, then theirs, each node once, cycles cut, and the node itself left
+    out, also when a cycle comes back to it. Over one forward link it answers what `reach`
+    answers. A name no node holds reaches nothing."""
+    return _reach(path, _hops(rels, lambda p, r: linked(tree, p, r),
+                              lambda p, r: backlinked(tree, p, r)))
+
+
+def reach_by_current(tree: Quern | TreeStore, path: str, *rels: str) -> list[str]:
+    """`reach_by` over living hops only, as `reach_current` is `reach`'s: no hop, forwards
+    or backwards, lands on a superseded node, so nothing beyond one is reached."""
+    return _reach(path, _hops(
+        rels, lambda p, r: linked_current(tree, p, r),
+        lambda p, r: [s for s in backlinked(tree, p, r) if not is_superseded(tree, s)]))
+
+
+def _hops(rels, forward, backward):
+    named = [(r[1:], backward) if r.startswith("^") else (r, forward) for r in rels]
+    return lambda p: [t for r, follow in named for t in follow(p, r)]
 
 
 def _reach(path: str, step) -> list[str]:
@@ -1603,8 +1645,10 @@ def rule_env(tree: Quern | TreeStore, context: dict[str, Any] | None = None,
         # ...and the same link followed to any depth (#64), for a relation that nests
         "reach": lambda p, rel: reach(tree, p, rel),
         "reach_current": lambda p, rel: reach_current(tree, p, rel),
-        "backlinked": lambda p, rel: sorted(
-            tree.backlinks(rel, "/".join(_segs(p)))),
+        "backlinked": lambda p, rel: backlinked(tree, p, rel),
+        # ...and any of several links, either way ('^rel' backwards), to any depth
+        "reach_by": lambda p, *rels: reach_by(tree, p, *rels),
+        "reach_by_current": lambda p, *rels: reach_by_current(tree, p, *rels),
         # the floor verbs (`quern owed` emits rules over these): presence for a
         # declared param, holes for a declared link — counts and booleans a
         # generated rule can carry without guessing at meaning
@@ -1637,6 +1681,7 @@ def rule_env(tree: Quern | TreeStore, context: dict[str, Any] | None = None,
         "contains": contains,
         # ...and the same read inside a list element a `some`/`every` binding hands over
         "field": lambda v, f, default=None: field_at(v, f, default),
+        "keys": keys_of,                      # ...and the keys of a mapping in hand
         "ctx": ctx,                           # caller-supplied evaluation payload
         "abs": abs, "min": min, "max": max,
         "sum": lambda xs: sum(xs), "len": lambda xs: len(xs),
