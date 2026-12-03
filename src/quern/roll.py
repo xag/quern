@@ -111,9 +111,13 @@ def committed(repo: str | Path, relpath: str, rev: str = "HEAD") -> list[dict[st
     which is the honest state on the commit that first introduces one. It does NOT
     mean "nothing vanished": a caller that cannot see the previous tree has not
     checked, and should say so rather than report a pass. That distinction is the
-    whole reason this returns None instead of []."""
+    whole reason this returns None instead of [].
+
+    `relpath` is read from `repo`, which may be a folder inside a larger repository:
+    in `<rev>:<path>` git reads a bare path from the repository's root, and one that
+    starts with `./` from the directory it runs in."""
     try:
-        out = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{relpath}"],
+        out = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:./{relpath}"],
                              capture_output=True, text=True, check=False)
     except OSError:
         return None

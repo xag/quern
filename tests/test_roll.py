@@ -223,6 +223,36 @@ def test_git_reads_the_roll_at_head(tmp_path):
         "release"]
 
 
+def test_git_reads_the_roll_of_a_project_in_a_subfolder_of_the_repository(tmp_path):
+    """A project may be a folder of a larger repository. Its roll is named from the
+    project's folder, where git, in `<rev>:<path>`, reads a bare path from the
+    repository's root: the committed roll was then never found, and nothing was
+    compared (issue 78)."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    project = repo / "sub"
+    (project / "ledger").mkdir(parents=True)
+    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a],
+                                    capture_output=True, check=True)
+    run("init", "-q")
+    run("config", "user.email", "t@example.com")
+    run("config", "user.name", "t")
+
+    tree = ledger()
+    write(tree, project / "ledger" / "roll.json")
+    run("add", "-A")
+    run("commit", "-qm", "roll")
+
+    assert committed(project, "ledger/roll.json") == roll(tree)
+    assert committed(project, "./ledger/roll.json") == roll(tree)
+    assert committed(repo, "ledger/roll.json") is None
+
+    tree.root.children = [c for c in tree.root.children if c.id != "release"]
+    complaints, looked = audit(tree, project, "ledger/roll.json")
+    assert looked is True and len(complaints) == 1 and complaints[0].startswith("release ")
+
+
 def test_audit_reports_not_looking_as_distinct_from_all_clear(tmp_path):
     """The two states a gate must never confuse."""
     complaints, looked = audit(ledger(), tmp_path, "ledger/roll.json")
