@@ -2534,5 +2534,59 @@ def build() -> Quern:
                      payload={"why": "The synced library is a copy of the registry's content in the package."}),
             ],
         ),
+        Node(
+            id="a-collection-is-a-package-of-requires-proven-together",
+            kind="decision",
+            name="What people write on top of a published package reaches everyone as a collection: a "
+                 "package of nothing but requires, its members by exact version and digest, all on one "
+                 "version of the base, built by `quern collect` from a directory of candidates, each put "
+                 "through the gate again against the base, then proven together in the order of their "
+                 "names, a candidate that fails either step left out with why and one whose rules the base "
+                 "carries with the same words left out as merged. The registry points at the newest version "
+                 "(packages/<name>/latest.json); `quern follow` makes a lock move to it at `quern sync`, "
+                 "still exact; `quern rebase` republishes a member on a new version of its base "
+                 "(quern.collection)",
+            links={"rests_on": ["an-installed-package-requires-a-registry-package-by-its-pin"]},
+            payload={
+                "decided_on": "2026-12-14",
+                "the_owner": "the general question of capitalization on contributed packages ... How to "
+                             "merge a package into another or publish both and have them work together "
+                             "(xag/quern#77)",
+                "why": "A package could extend another and prove itself against it, and nothing came after: "
+                       "the contribution sat in its author's library, a consumer got only what it pinned, "
+                       "and a new version of the base left every package written on the old one behind. One "
+                       "adopter built all three answers in its own code, carried by its tickets; a second "
+                       "asked the same question from the start. Only the carrier was the domain's. A "
+                       "collection needs no new package type: the gate already admits a package that holds "
+                       "only requires, and a pin of it pins the closure through the lock, the sync and the "
+                       "proof as they are. Proving the members together is the part a single gate cannot "
+                       "do: `effective` kept the first rule of a given name and dropped the others without "
+                       "a word, so two contributors who picked one name were found by whoever noticed the "
+                       "missing rule; here the clash, and an example of one member that another member's "
+                       "rule refuses, are a reason in the log.",
+                "not_yet": "Extending a node another package defines, the first point of #77, where a path "
+                           "already defined is refused: a collection makes packages that add beside each "
+                           "other work together; it does not let one complete another's node. Who may "
+                           "contribute stays the domain's: `collect` reads a directory and an accepted list.",
+            },
+            children=[
+                Node(id="alt-each-domain-builds-its-own", kind="alternative",
+                     name="Leave gathering, re-proving and republishing to each adopter's code",
+                     payload={"why": "Done once; only the choice of carrier was specific to the domain, "
+                                     "and the second adopter would have written the rest again."}),
+                Node(id="alt-a-collection-type-in-the-registry", kind="alternative",
+                     name="A new artifact kind in the registry, an index listing members",
+                     payload={"why": "A second thing to pin, sync and verify, beside a package that "
+                                     "already says the same with its requires and travels every door."}),
+                Node(id="alt-a-range-in-the-lock", kind="alternative",
+                     name="Let the lock say `name@latest` or a version range",
+                     payload={"why": "A lock that leaves a version open is not a lock: the pointer lives "
+                                     "in the registry, and moving to it rewrites exact entries."}),
+                Node(id="alt-keep-the-first-rule-of-a-name", kind="alternative",
+                     name="Compose the members as `effective` did, the first rule of a name winning",
+                     payload={"why": "The failing rule of the second contributor vanished and the run "
+                                     "stayed green; the clash is what the log must say."}),
+            ],
+        ),
     ]
     return quern

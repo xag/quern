@@ -1,5 +1,8 @@
 """The channel's verbs: publish (authoring repo → registry), pin (registry →
-lockfile) and sync (registry → local cache).
+lockfile) and sync (registry → local cache); and for what people write on top of a
+published package, collect (candidates → a collection in the registry), follow (the
+lockfile moves to a collection's newest version at the next sync) and rebase (a
+contributed package republished on a new version of its base).
 
 A registry is nothing but a published Library — a directory whose layout
 `Library` already owns (`packages/<name>/<version>.json + blobs/`). Git moves
@@ -106,7 +109,7 @@ def _cmd_pin(args: argparse.Namespace) -> None:
         refs = lock_refs(lib, list(pins.values()))
     except ValueError as e:
         sys.exit(f"not pinned: {e}")
-    library.write_lock(lock, refs)
+    library.write_lock(lock, refs, follow=library.read_follow(lock))
     for r in refs:
         print(f"{r.name}@{r.version} sha256:{r.sha256}")
     print(f"locked {len(refs)} package(s) in {lock}")
@@ -115,6 +118,13 @@ def _cmd_pin(args: argparse.Namespace) -> None:
 def _cmd_sync(args: argparse.Namespace) -> None:
     lib = _registry(args)
     lock = Path(args.lock)
+    if library.read_follow(lock):
+        from .collection import move_followed
+        try:
+            for line in move_followed(lib, lock):
+                print(f"  followed {line}")
+        except Exception as e:
+            sys.exit(f"not synced: {e}")
     refs = library.read_lock(lock)
     if not refs:
         sys.exit(f"nothing to sync: {lock} is missing or empty — pin something first")
@@ -126,6 +136,47 @@ def _cmd_sync(args: argparse.Namespace) -> None:
     for line in log:
         print(f"  {line}")
     print(f"{len(log)} package(s) in {dest.root}")
+
+
+def _name_at_version(spec: str, what: str) -> tuple[str, str]:
+    if "@" not in spec:
+        sys.exit(f"{what} takes name@version, got '{spec}'")
+    name, version = spec.rsplit("@", 1)
+    return name, version
+
+
+def _cmd_collect(args: argparse.Namespace) -> None:
+    from .collection import collect
+    lib = _registry(args)
+    name, version = _name_at_version(args.base, "--base")
+    try:
+        log = collect(lib, args.name, PackageRef(name=name, version=version),
+                      Path(args.candidates), accepted=args.accept, version=args.version,
+                      publisher=args.publisher or "")
+    except Exception as e:
+        sys.exit(f"not collected: {e}")
+    for line in log:
+        print(f"  {line}")
+
+
+def _cmd_follow(args: argparse.Namespace) -> None:
+    from .collection import follow
+    names = follow(Path(args.lock), args.name)
+    print(f"{Path(args.lock)} follows {', '.join(names)}: `quern sync` moves it to the newest")
+
+
+def _cmd_rebase(args: argparse.Namespace) -> None:
+    from .collection import rebase
+    lib = _registry(args)
+    name, version = _name_at_version(args.package, "rebase")
+    onto, onto_version = _name_at_version(args.onto, "--onto")
+    try:
+        log = rebase(lib, name, version, PackageRef(name=onto, version=onto_version),
+                     new_version=args.version)
+    except Exception as e:
+        sys.exit(f"not rebased: {e}")
+    for line in log:
+        print(f"  {line}")
 
 
 def _cmd_navigate(args: argparse.Namespace) -> None:
@@ -287,8 +338,8 @@ def run(argv: list[str]) -> None:
     literally the command the user typed."""
     parser = argparse.ArgumentParser(
         prog="quern",
-        description="packages travel as data: publish, pin, sync; navigate a ledger; "
-                    "serve a tree")
+        description="packages travel as data: publish, pin, sync, collect, follow, rebase; "
+                    "navigate a ledger; serve a tree")
     parser.add_argument("--registry", help="registry directory (or $QUERN_REGISTRY)")
     parser.add_argument("--natives", action="append", metavar="MODULE",
                         help="module to import for its register_native side "
@@ -312,6 +363,34 @@ def run(argv: list[str]) -> None:
     p.add_argument("--lock", default=LOCK_DEFAULT)
     p.add_argument("--dest", default=CACHE_DEFAULT)
     p.set_defaults(func=_cmd_sync)
+
+    p = sub.add_parser("collect", help="build the next version of a collection, everything "
+                                       "proven on a base, from a directory of candidate "
+                                       "packages, and point the registry's latest at it")
+    p.add_argument("name", help="the collection's name")
+    p.add_argument("candidates", help="directory of candidate packages, one .json each")
+    p.add_argument("--base", required=True, metavar="name@version",
+                   help="the base every member must require, at this version")
+    p.add_argument("--accept", action="append", metavar="NAME",
+                   help="a candidate name a person accepted (repeatable); with any given, "
+                        "candidates of other names are left out")
+    p.add_argument("--version", help="the collection's version (default: the next after latest)")
+    p.add_argument("--publisher", help="recorded on the collection")
+    p.set_defaults(func=_cmd_collect)
+
+    p = sub.add_parser("follow", help="record in the lockfile that `quern sync` moves it to "
+                                      "the newest version of a collection")
+    p.add_argument("name", help="the collection's name")
+    p.add_argument("--lock", default=LOCK_DEFAULT)
+    p.set_defaults(func=_cmd_follow)
+
+    p = sub.add_parser("rebase", help="republish a package on a new version of its base, "
+                                      "through the gate")
+    p.add_argument("package", metavar="name@version", help="the published package to move")
+    p.add_argument("--onto", required=True, metavar="name@version", help="the base's new version")
+    p.add_argument("--version", help="the republished version (default: the next after the "
+                                     "package's)")
+    p.set_defaults(func=_cmd_rebase)
 
     p = sub.add_parser("estate", help="every ledger under a directory: what is owed and "
                                       "what is red, across the fleet")

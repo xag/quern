@@ -144,6 +144,9 @@ class Package(BaseModel):
     # sources state, checked as algebra, and holds the module to it. Data, checked by the
     # gate with the `derivation` extra; None like demonstrations, so digests stay as they were.
     derivations: list[dict[str, Any]] | None = None
+    # A collection's record of its members (quern.collection.Member): who published each and
+    # where the candidate came from. Its pins are its `requires`. None like the two above.
+    members: list[dict[str, Any]] | None = None
 
 
 def package_digest(package: Package) -> str:
@@ -191,8 +194,12 @@ def write_text(path: Path, text: str) -> None:
     path.write_bytes(text.encode("utf-8"))
 
 
+LATEST = "latest.json"
+
+
 class Library:
-    """Directory-backed registry: packages/<name>/<version>.json + blobs/."""
+    """Directory-backed registry: packages/<name>/<version>.json + blobs/, and per name an
+    optional latest.json, the version a follower moves to."""
 
     def __init__(self, root: Path | str) -> None:
         self.root = Path(root)
@@ -212,7 +219,7 @@ class Library:
             return []
         out = []
         for d in sorted(p for p in pdir.iterdir() if p.is_dir()):
-            versions = sorted(f.stem for f in d.glob("*.json"))
+            versions = sorted(f.stem for f in d.glob("*.json") if f.name != LATEST)
             if versions:
                 out.append((d.name, versions))
         return out
@@ -221,12 +228,36 @@ class Library:
         raw = read_text(self._path(name, version))
         return None if raw is None else Package.model_validate_json(raw)
 
+    def latest(self, name: str) -> PackageRef | None:
+        """The version of `name` the registry points at as its newest, with its digest
+        (`packages/<name>/latest.json`, written by `quern collect`); None when it points at
+        none. A pointer, not a pin: a consumer that follows it moves its lock to it, and
+        the lock stays exact."""
+        raw = read_text(self._path(name, "latest"))
+        if raw is None:
+            return None
+        return PackageRef(name=name, **json.loads(raw))
+
+    def set_latest(self, ref: PackageRef) -> None:
+        """Point `latest` at `ref`, which must carry its digest and be in this library."""
+        if not ref.sha256:
+            raise ValueError(f"{ref.name}@{ref.version} carries no sha256: latest points at content")
+        held = self.get(ref.name, ref.version)
+        if held is None or package_digest(held) != ref.sha256:
+            raise ValueError(f"{ref.name}@{ref.version} sha256:{ref.sha256[:12]}… is not in this "
+                             "library: latest points at a version it holds")
+        write_text(self._path(ref.name, "latest"),
+                   json.dumps({"version": ref.version, "sha256": ref.sha256}, indent=2) + "\n")
+
     def publish(self, package: Package, wasm_blobs: dict[str, bytes]) -> list[str]:
         """Validate and store; returns the proof log. `wasm_blobs` maps solver
         names to modules (their hashes go in the stored descriptors)."""
         for s in package.solvers:
             if s.name in wasm_blobs:
                 s.blob = save_blob(self.blob_dir, wasm_blobs[s.name])
+        if package.version == "latest":
+            raise ValueError(f"{package.name}@latest: 'latest' is the registry's pointer at a "
+                             "version, not a version")
         log = validate_package(package, self.blob_dir, self)
 
         path = self._path(package.name, package.version)
@@ -495,8 +526,16 @@ class RemoteLibrary(Library):
         raw = fetch_text(f"{self.url}/{rel}")
         return None if raw is None else Package.model_validate_json(raw)
 
+    def latest(self, name: str) -> PackageRef | None:
+        rel = self._path(name, "latest").relative_to(self.root).as_posix()
+        raw = fetch_text(f"{self.url}/{rel}")
+        return None if raw is None else PackageRef(name=name, **json.loads(raw))
+
     def publish(self, package: Package, wasm_blobs: dict[str, bytes]) -> list[str]:
         raise ValueError(f"{self.url} is read over HTTP: publish into a registry checkout and push it")
+
+    def set_latest(self, ref: PackageRef) -> None:
+        raise ValueError(f"{self.url} is read over HTTP: point latest in a registry checkout and push it")
 
 
 def cache_dir() -> Path:
@@ -536,10 +575,22 @@ def read_lock(path: Path) -> list[PackageRef]:
     return [PackageRef.model_validate(e) for e in json.loads(raw)["packages"]]
 
 
-def write_lock(path: Path, refs: list[PackageRef]) -> None:
-    write_text(path, json.dumps(
-        {"packages": [r.model_dump(exclude_none=True) for r in refs]},
-        indent=2) + "\n")
+def read_follow(path: Path) -> list[str]:
+    """The collections the lockfile follows (`quern follow`): the names whose newest registry
+    version `quern sync` moves the lock to. Missing file or key means none."""
+    raw = read_text(path)
+    if raw is None:
+        return []
+    return list(json.loads(raw).get("follow", []))
+
+
+def write_lock(path: Path, refs: list[PackageRef], follow: list[str] | None = None) -> None:
+    """Write the lock: the refs, and the collections it follows when there are any. A caller
+    that rewrites the refs alone (`pin`) passes `follow=read_follow(path)` to keep them."""
+    lock: dict[str, Any] = {"packages": [r.model_dump(exclude_none=True) for r in refs]}
+    if follow:
+        lock["follow"] = list(follow)
+    write_text(path, json.dumps(lock, indent=2) + "\n")
 
 
 def sync(source: Library, dest: Library, refs: list[PackageRef]) -> list[str]:
