@@ -54,6 +54,7 @@ from .tree import (
     Rule,
     Quern,
     check_demonstrations,
+    compose,
     extended,
     get_node,
     run_rules,
@@ -672,6 +673,32 @@ def validate_package(package: Package, blob_dir: Path,
     """
     log: list[str] = []
 
+    # An example that `extends` a node a required package's examples define is judged
+    # together with it: the node beneath with the example's additions (`compose`), so a
+    # package may complete another's node and prove only what it adds. One that extends
+    # nothing beneath is refused, as a kind entry that extends nothing is.
+    closure: list[Package] = []
+    if package.requires:
+        if library is None:
+            raise ValueError("the package declares requires but there is no "
+                             "library to resolve them against")
+        closure = library.resolve(Quern(packages=package.requires))  # dangling / diamond raise here
+    beneath: list[Node] = []
+    for pkg in reversed(closure):   # the base first, each layer's examples over it
+        beneath = compose(beneath, pkg.examples, strict=False)
+
+    def staged(nodes: list[Node], what: str) -> list[Node]:
+        try:
+            laid = compose(beneath, nodes)
+        except ValueError as e:
+            raise ValueError(f"{what}: {e}") from e
+        ids = {n.id for n in nodes}
+        return [n.model_copy(deep=True) for n in laid if n.id in ids]
+
+    examples = staged(package.examples, "an example")
+    refuting = [(ce, staged(ce.nodes, f"the counter-example for rule '{ce.rule}'"))
+                for ce in package.counter_examples]
+
     # --- the first kind of knowledge ---------------------------------------------
     #
     # What a kind MEANS is prose and a reader judges it; no gate can pretend to. What
@@ -680,11 +707,11 @@ def validate_package(package: Package, blob_dir: Path,
     # referent. A namespace entry says so with `convention`, and pays for the licence
     # by being held to it: say a kind is a convention and nothing may be one.
     instantiated: set[str] = set()
-    for node in package.examples:
+    for node in examples:
         _collect_kinds(node, instantiated)
     in_counter: set[str] = set()
-    for ce in package.counter_examples:
-        for node in ce.nodes:
+    for _ce, nodes in refuting:
+        for node in nodes:
             _collect_kinds(node, in_counter)
 
     conventions = [k.kind for k in package.vocabulary if k.convention]
@@ -727,13 +754,13 @@ def validate_package(package: Package, blob_dir: Path,
     stage = Quern(vocabulary=package.vocabulary, rules=package.rules,
                 solvers=package.solvers, packages=package.requires)
     if package.requires:
-        if library is None:
-            raise ValueError("the package declares requires but there is no "
-                             "library to resolve them against")
-        closure = library.resolve(stage)  # dangling require / diamond raise here
         log.append("closure: " + ", ".join(f"{p.name}@{p.version}" for p in closure)
                    + " staged beneath the package's own semantics")
         stage = library.effective(stage)  # an entry that extends nothing raises here
+        extending = [n.id for n in package.examples if n.extends]
+        if extending:
+            log.append(f"{len(extending)} example(s) extend a node the closure's examples define, "
+                       "judged with it: " + ", ".join(extending))
     else:
         alone = sorted(k.kind for k in package.vocabulary if k.extends)
         if alone:
@@ -741,7 +768,7 @@ def validate_package(package: Package, blob_dir: Path,
                 f"kind(s) {', '.join(alone)} extend a kind of a required package, and "
                 "this package requires none: require the package that defines the kind "
                 "or drop the flag")
-    stage.root.children = [n.model_copy(deep=True) for n in package.examples]
+    stage.root.children = examples
     # a rule that calls a module this package ships is answered by that module, as a
     # demonstration of it is: a rule proven with no way to run what it calls is unproven
     runner = _blob_runner({s.name: s for s in package.solvers}, blob_dir)
@@ -764,8 +791,8 @@ def validate_package(package: Package, blob_dir: Path,
     # it names must reject THAT node. A rule that fires on something else in the
     # package cannot borrow the credit.
     refuted: list[str] = []
-    for ce in package.counter_examples:
-        stage.root.children = [n.model_copy(deep=True) for n in ce.nodes]
+    for ce, nodes in refuting:
+        stage.root.children = nodes
         outcomes = run_rules(stage, solver_runner=runner)
         # Only a broken verdict refutes: a rule that reads a fact the counter-example
         # lacks, or cannot run, has said nothing about the defect it is meant to reject.

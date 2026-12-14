@@ -20,31 +20,6 @@
     "digest": "52f4c3e550b3"
   },
   {
-    "path": "a-collection-is-a-package-of-requires-proven-together",
-    "kind": "decision",
-    "digest": "296ba1a2f17f"
-  },
-  {
-    "path": "a-collection-is-a-package-of-requires-proven-together/alt-a-collection-type-in-the-registry",
-    "kind": "alternative",
-    "digest": "7439d8179a16"
-  },
-  {
-    "path": "a-collection-is-a-package-of-requires-proven-together/alt-a-range-in-the-lock",
-    "kind": "alternative",
-    "digest": "f561489b8594"
-  },
-  {
-    "path": "a-collection-is-a-package-of-requires-proven-together/alt-each-domain-builds-its-own",
-    "kind": "alternative",
-    "digest": "b0022b9c4177"
-  },
-  {
-    "path": "a-collection-is-a-package-of-requires-proven-together/alt-keep-the-first-rule-of-a-name",
-    "kind": "alternative",
-    "digest": "974351d46479"
-  },
-  {
     "path": "a-directory-store-refuses-a-write-that-lost-the-race",
     "kind": "decision",
     "digest": "59837597fada"

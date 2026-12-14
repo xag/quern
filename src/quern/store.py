@@ -31,6 +31,7 @@ import re
 
 from .solver import SolverDef
 from .tree import (
+    extended_node,
     Quern,
     KindDef,
     Node,
@@ -168,7 +169,7 @@ class SqliteStore:
         else:
             row = self._db.execute(
                 "SELECT doc FROM nodes WHERE path=?", (anchor,)).fetchone()
-            kept = _node_of(anchor, row[0]) if row is not None else None
+            kept = self._laid(anchor, row[0]) if row is not None else None
             self._read[anchor] = kept
             if len(self._read) > _READ_KEPT:
                 self._read.popitem(last=False)
@@ -191,17 +192,30 @@ class SqliteStore:
                     self._insert(parent, Node(id=seg), shallow=True)
                 parent = child
             leaf_path = "/".join(segs)
-            existing = self._row_node(leaf_path)
+            # An own row that extends the base's is patched as written, its additions only; a
+            # set that says `extends` where the store has no row of its own writes the additions
+            # alone over the base's node, which a read lays them over (_laid). Its children are
+            # set one by one, beside the base's, where a plain set replaces them.
+            own = self._own_node(leaf_path)
+            extending = (own.extends if own is not None else bool(data.get("extends"))) \
+                and self._base_node(leaf_path) is not None
+            existing = own if extending else self._row_node(leaf_path)
             data = _fold_payload(
                 data, existing.payload if existing is not None else {})
-            if existing is None:
+            if existing is None and not extending:
                 node = Node(id=segs[-1], **data)
                 self._insert(parent, node)
                 return self.get(leaf_path)
-            patched = existing.model_copy(update={
-                k: _coerce(Node, k, v) for k, v in data.items()})
+            if existing is None:
+                patched = Node(id=segs[-1], **data)
+            else:
+                patched = existing.model_copy(update={
+                    k: _coerce(Node, k, v) for k, v in data.items()})
             self._write_row(leaf_path, patched)
-            if "children" in data:
+            if "children" in data and extending:
+                for child in patched.children:
+                    self.set(f"{leaf_path}/{child.id}", child.model_dump(exclude={"id"}))
+            elif "children" in data:
                 self._delete_range(leaf_path)
                 for pos, child in enumerate(patched.children):
                     self._insert(leaf_path, child, pos=pos)
@@ -234,7 +248,7 @@ class SqliteStore:
             if row is None:
                 return
             if kind is None or row[1] == kind:
-                yield anchor, _node_of(anchor, row[0])
+                yield anchor, self._laid(anchor, row[0])
             rows = self._db.execute(
                 "SELECT path, doc FROM nodes WHERE path >= ? AND path < ?"
                 + of_kind + " ORDER BY okey", (anchor + "/", anchor + _AFTER_SLASH, *args))
@@ -242,7 +256,7 @@ class SqliteStore:
             rows = self._db.execute(
                 "SELECT path, doc FROM nodes WHERE 1" + of_kind + " ORDER BY okey", args)
         for p, doc in rows:
-            yield p, _node_of(p, doc)
+            yield p, self._laid(p, doc)
 
     def paths(self, under: str = "", kind: str | None = None) -> list[str]:
         anchor = "/".join(_segs(under))
@@ -300,7 +314,7 @@ class SqliteStore:
         for p, doc in self._db.execute(sql, args):
             if len(out) >= limit:
                 break
-            n = _node_of(p, doc)
+            n = self._laid(p, doc)
             if ((q is None or q in haystack(n))
                     and (has_param is None or has_param in n.params)
                     and (links_to is None
@@ -347,7 +361,30 @@ class SqliteStore:
     def _row_node(self, path: str) -> Node | None:
         row = self._db.execute(
             "SELECT doc FROM nodes WHERE path=?", (path,)).fetchone()
+        return self._laid(path, row[0]) if row else None
+
+    def _own_node(self, path: str) -> Node | None:
+        """The store's own row at `path`, as written, composed with nothing."""
+        row = self._db.execute(
+            "SELECT doc FROM main.nodes WHERE path=?", (path,)).fetchone()
         return _node_of(path, row[0]) if row else None
+
+    def _base_node(self, path: str) -> Node | None:
+        row = self._db.execute(
+            "SELECT doc FROM base.nodes WHERE path=?", (path,)).fetchone() if self._base else None
+        return _node_of(path, row[0]) if row else None
+
+    def _laid(self, path: str, doc: str) -> Node:
+        """The node a row keeps, laid over the base's row at its path when it `extends` it
+        (`quern.tree.extended_node`): the store's row carries only what it adds, and a read
+        answers with the base's node and the additions. Children are rows of their own, so
+        they lie beside each other through the views, as `compose` lays them."""
+        node = _node_of(path, doc)
+        if node.extends and self._base:
+            base = self._base_node(path)
+            if base is not None:
+                return extended_node(base, node, strict=False, at=path.rpartition("/")[0])
+        return node
 
     def _hydrate_children(self, path: str, depth: int | None) -> list[Node]:
         """The nodes under `path`, `depth` levels down (all of them for None), as a tree: read in
@@ -367,7 +404,7 @@ class SqliteStore:
         for p, parent, doc in rows:
             if depth is not None and p.count("/") - top > depth:
                 continue
-            node = _node_of(p, doc)
+            node = self._laid(p, doc)
             held[p] = node
             if parent == path:
                 out.append(node)
@@ -406,13 +443,16 @@ class SqliteStore:
                 self._insert(path, child, pos=cpos)
 
     def _write_row(self, path: str, node: Node) -> None:
-        # A base's row is rewritten as a row of the store's own, in the same place.
+        # A base's row is rewritten as a row of the store's own, in the same place. A row that
+        # extends the base's keeps the base's kind in its column and the links of both in the
+        # index, so a walk by kind and a backlink answer as a read of the laid node does.
+        laid = self._laid(path, _doc_of(node)) if node.extends else node
         self._db.execute(
             "INSERT INTO main.nodes (path, parent, pos, okey, kind, doc) "
             "SELECT path, parent, pos, okey, ?, ? FROM nodes WHERE path=? "
             "ON CONFLICT (path) DO UPDATE SET kind=excluded.kind, doc=excluded.doc",
-            (node.kind, _doc_of(node), path))
-        self._write_links(path, node)
+            (laid.kind, _doc_of(node), path))
+        self._write_links(path, laid)
 
     def _write_links(self, path: str, node: Node) -> None:
         self._db.execute("DELETE FROM main.links WHERE src=?", (path,))

@@ -66,6 +66,10 @@ class Node(BaseModel):
     meta: dict[str, str] = Field(default_factory=dict)
     payload: dict[str, Any] = Field(default_factory=dict)  # domain content, opaque here
     children: list[Node] = Field(default_factory=list)
+    # A node that adds to the node at its path a layer beneath defines (a required package's
+    # example, a store's base), carrying only what it adds: see `extended_node`. None, not
+    # False, so a node written before this field existed serializes as it did.
+    extends: bool | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -206,6 +210,55 @@ def extended(base: KindDef, ext: KindDef) -> KindDef:
         refs=both(base.refs, ext.refs),
         edge=ext.edge if ext.edge is not None else base.edge,
         fields=both(base.fields, ext.fields), extends=base.extends)
+
+
+def extended_node(base: Node, ext: Node, strict: bool = True, at: str = "") -> Node:
+    """`base` with what the node `ext` adds to it (`Node.extends`), as `extended` composes a kind
+    with an entry that extends it: the params, payload keys and meta of both, `ext`'s for a name
+    both give; each link's targets, `base`'s then `ext`'s not already there; `ext`'s name when it
+    gives one; `base`'s kind, which `ext` may repeat and may not change; the children composed
+    (`compose`), so a child that extends adds to the child of that id and a child that does not
+    stands beside or in place of it. The result extends further only when `base` itself does.
+    `at` is the node's path, for the refusals."""
+    here = f"{at}/{ext.id}" if at else ext.id
+    if ext.kind and base.kind and ext.kind != base.kind:
+        raise ValueError(f"'{here}' extends a node of kind '{base.kind}' and says it is a "
+                         f"'{ext.kind}': an extension adds to a node and does not re-kind it")
+    links = {name: list(targets) for name, targets in base.links.items()}
+    for name, targets in ext.links.items():
+        held = links.setdefault(name, [])
+        held.extend(t for t in targets if t not in held)
+    return Node(id=base.id, kind=base.kind or ext.kind, name=ext.name or base.name,
+                params={**base.params, **ext.params}, links=links, meta={**base.meta, **ext.meta},
+                payload={**base.payload, **ext.payload},
+                children=compose(base.children, ext.children, strict=strict, at=here),
+                extends=base.extends)
+
+
+def compose(below: list[Node], above: list[Node], strict: bool = True, at: str = "") -> list[Node]:
+    """The nodes `above` laid over the nodes `below`, by id: one that extends adds to the node of its
+    id beneath (`extended_node`); one that does not stands in its place, whole, as a kind entry
+    without the flag replaces the kind beneath; one whose id nothing beneath has is added after
+    them. A node that extends nothing beneath is refused when `strict`, kept as it is when not.
+    The order is `below`'s, then the additions in `above`'s order. `at` is the parent's path."""
+    out = list(below)
+    where = {n.id: i for i, n in enumerate(out)}
+    for node in above:
+        i = where.get(node.id)
+        if i is None:
+            if node.extends and strict:
+                here = f"{at}/{node.id}" if at else node.id
+                raise ValueError(
+                    f"'{here}' extends a node that nothing beneath defines: a node that `extends` "
+                    "adds to a node a required package's examples or a store's base holds at its "
+                    "path, so require the package that defines it or drop the flag")
+            where[node.id] = len(out)
+            out.append(node)
+        elif node.extends:
+            out[i] = extended_node(out[i], node, strict=strict, at=at)
+        else:
+            out[i] = node
+    return out
 
 
 class Rule(BaseModel):
