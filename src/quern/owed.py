@@ -72,6 +72,8 @@ KINDDEF_FIELDS_EXEMPT = {
               "carries only these reads them with declared()",
     "extends": "how the entry is composed with the kind beneath it (Library.effective); "
                "claims nothing about a node",
+    "replaces": "which kind of a collection's members this one retires (quern.collection); "
+                "a fact about the vocabulary's history, claiming nothing about a node",
 }
 
 # THE SECOND DENOMINATOR: the verb table. The channel walk above proves the

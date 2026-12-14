@@ -152,7 +152,7 @@ def _cmd_collect(args: argparse.Namespace) -> None:
     try:
         log = collect(lib, args.name, PackageRef(name=name, version=version),
                       Path(args.candidates), accepted=args.accept, version=args.version,
-                      publisher=args.publisher or "")
+                      publisher=args.publisher or "", on=[Path(d) for d in args.on or []])
     except Exception as e:
         sys.exit(f"not collected: {e}")
     for line in log:
@@ -376,6 +376,9 @@ def run(argv: list[str]) -> None:
                         "candidates of other names are left out")
     p.add_argument("--version", help="the collection's version (default: the next after latest)")
     p.add_argument("--publisher", help="recorded on the collection")
+    p.add_argument("--on", action="append", metavar="DIR",
+                   help="a directory of the domain's trees (*.json Quern, *.db store) over which "
+                        "the members that say one thing twice are looked for (repeatable)")
     p.set_defaults(func=_cmd_collect)
 
     p = sub.add_parser("follow", help="record in the lockfile that `quern sync` moves it to "

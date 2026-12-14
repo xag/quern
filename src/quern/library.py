@@ -148,6 +148,9 @@ class Package(BaseModel):
     # A collection's record of its members (quern.collection.Member): who published each and
     # where the candidate came from. Its pins are its `requires`. None like the two above.
     members: list[dict[str, Any]] | None = None
+    # ... and of the candidates it left out because the base carries what they said
+    # (quern.collection.Retired): merged word for word, or their kinds replaced by the base's.
+    retired: list[dict[str, Any]] | None = None
 
 
 def package_digest(package: Package) -> str:

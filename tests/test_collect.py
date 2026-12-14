@@ -118,7 +118,7 @@ def test_the_members_are_proven_against_the_base_and_each_other_and_the_rest_lef
         in why["left out crates-too@1.0.0 (03-crates-too.json)"]
     assert "`quern rebase stale@1.0.0 --onto shapes@1.0.0`" in why["left out stale@1.0.0 (04-stale.json)"]
     assert "fails the gate" in why["left out unproven@1.0.0 (05-unproven.json)"]
-    assert "merged, shapes@1.0.0 carries its 1 rule(s) with the same words" \
+    assert "merged: shapes@1.0.0 carries its 1 rule(s) with the same words" \
         in why["left out taken-in@1.0.0 (06-taken-in.json)"]
     assert "not a package" in why["left out 99-noise.json"]
     for name in ("barrels", "crates-too", "unproven", "taken-in"):
@@ -248,7 +248,7 @@ def test_rebase_refuses_what_it_cannot_move(registry):
     strict.counter_examples.append(CounterExample(rule="a-pallet-carries-no-tag",
                                                   nodes=[Node(id="pal", kind="pallet", payload={"tag": "t"})]))
     registry.publish(strict, {})
-    with pytest.raises(ValueError, match="fails on the package's own example"):
+    with pytest.raises(ValueError, match="1 rule\(s\) of stale@1.0.0 no longer pass on shapes@2.0.0: 'a-pallet-carries-no-tag' on 'stale-1'"):
         rebase(registry, "stale", "1.0.0", PackageRef(name="shapes", version="2.0.0"))
 
 

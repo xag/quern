@@ -175,6 +175,12 @@ class KindDef(BaseModel):
     whole, as it always did, so a layer that adds one link to a kind had to state the kind
     again. An entry that extends a kind nothing beneath it defines is refused where the
     composition is strict. None for the digest reason above.
+
+    `replaces` names a kind this entry retires: the base's owner, having judged that two
+    kinds of a collection's members said one thing, publishes the base version that keeps
+    one and says here which other it stands for. `quern collect` then leaves out the member
+    that defined the old name, and `quern rebase` moves a member's rules and examples from
+    the old kind to this one, through the gate. None for the digest reason above.
     """
 
     kind: str
@@ -189,6 +195,7 @@ class KindDef(BaseModel):
     edge: tuple[str, str] | None = None
     fields: dict[str, str] | None = None
     extends: bool | None = None
+    replaces: str | None = None
 
 
 def extended(base: KindDef, ext: KindDef) -> KindDef:
@@ -209,7 +216,8 @@ def extended(base: KindDef, ext: KindDef) -> KindDef:
         messages=ext.messages if ext.messages is not None else base.messages,
         refs=both(base.refs, ext.refs),
         edge=ext.edge if ext.edge is not None else base.edge,
-        fields=both(base.fields, ext.fields), extends=base.extends)
+        fields=both(base.fields, ext.fields), extends=base.extends,
+        replaces=ext.replaces if ext.replaces is not None else base.replaces)
 
 
 def extended_node(base: Node, ext: Node, strict: bool = True, at: str = "") -> Node:
